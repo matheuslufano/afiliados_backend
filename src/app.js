@@ -52,6 +52,7 @@ app.use(clickRoutes);
 app.use(blogRoutes);
 app.use(require('./routes/locomotivaRoutes'));
 app.use(require('./routes/siteThemeRoutes'));
+app.use(require('./routes/institutionalSiteContentRoutes'));
 app.use(require('./routes/blogMediaRoutes'));
 app.use(require('./routes/blogAdminRoutes'));
 app.use(require('./routes/blogAnalyticsRoutes'));

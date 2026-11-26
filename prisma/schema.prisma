@@ -584,6 +584,16 @@ model SiteThemeSetting {
   updatedAt DateTime @updatedAt
 }
 
+/// Draft and published snapshots managed by the institutional site editor.
+model InstitutionalSiteContent {
+  scope             String   @id @default("institutional")
+  draft             Json     @default("{}")
+  revision          Int      @default(0)
+  publishedSnapshot Json?
+  publishedRevision Int?
+  updatedAt         DateTime @updatedAt
+}
+
 model BlogArticle {
   id          String   @id
   slug        String   @unique
