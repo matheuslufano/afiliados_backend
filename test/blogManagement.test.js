@@ -130,6 +130,57 @@ test('PostgreSQL: authenticated CRUD, publication snapshots, conflicts, filters 
     const filteredPage = (await request(`/admin/blog/articles?category=${key}&q=fixture&status=draft&sort=createdAt&pageSize=24&page=2`)).data;
     assert.equal(filteredPage.total, 25); assert.equal(filteredPage.items.length, 1);
     assert.equal((await request(`/admin/blog/articles?category=${key}&pageSize=13`)).data.pageSize, 12);
+    const featuredUpdate = await request(`/admin/blog/articles/${articleId}/featured`, 'PATCH', { featured: true, revision: article.revision });
+    assert.equal(featuredUpdate.status, 200); article = featuredUpdate.data;
+    const featuredPage = (await request(`/admin/blog/articles?category=${key}&featured=true`)).data;
+    assert.equal(featuredPage.total, 1); assert.equal(featuredPage.items[0].id, articleId);
+    assert.equal((await request(`/blog/articles/${key}`)).data.featured, true);
+
+    const editorialId = `editorial-${key}`;
+    otherArticleIds.push(editorialId);
+    const editorialArticle = await prisma.blogArticle.create({ data: {
+      id: editorialId, slug: editorialId, title: 'Destaque editorial', summary: draft.summary,
+      category: key, cover: asset.url, coverAlt: draft.coverAlt, author: user.name,
+      status: 'demo', publishedAt: new Date(), updatedAt: new Date(),
+      content: draft.content, seo: {}, searchText: 'editorial',
+    } });
+    const saveFeatured = (changes) => request('/admin/blog/articles/featured-selection', 'POST', { changes });
+    const changes = [
+      { id: articleId, revision: article.revision, featured: false },
+      { id: editorialId, revision: editorialArticle.revision, featured: true },
+    ];
+    const conflict = await saveFeatured([changes[0], { ...changes[1], revision: editorialArticle.revision + 1 }]);
+    assert.equal(conflict.status, 409);
+    assert.equal((await request(`/blog/articles/${key}`)).data.featured, true);
+    assert.equal((await request(`/blog/articles/${editorialId}`)).data.featured, false);
+
+    const batch = await saveFeatured(changes);
+    assert.equal(batch.status, 200);
+    assert.deepEqual(batch.data.map(({ id, featured }) => ({ id, featured })), [
+      { id: articleId, featured: false },
+      { id: editorialId, featured: true },
+    ]);
+    article = batch.data[0];
+    assert.equal((await request(`/blog/articles/${key}`)).data.featured, false);
+    assert.equal((await request(`/blog/articles/${editorialId}`)).data.featured, true);
+
+    const positioned = await saveFeatured([
+      { id: articleId, revision: article.revision, featured: true, position: 0 },
+      { id: editorialId, revision: batch.data[1].revision, featured: true, position: 1 },
+    ]);
+    assert.equal(positioned.status, 200);
+    const reorderedFeatured = await saveFeatured([
+      { id: editorialId, revision: positioned.data[1].revision, featured: true, position: 0 },
+      { id: articleId, revision: positioned.data[0].revision, featured: true, position: 1 },
+    ]);
+    assert.equal(reorderedFeatured.status, 200);
+    const publishedFeatured = (await request(`/blog/articles?category=${key}`)).data;
+    assert.deepEqual(publishedFeatured.filter((item) => item.featured)
+      .sort((a, b) => a.featuredPosition - b.featuredPosition)
+      .map(({ id, featuredPosition }) => [id, featuredPosition]),
+    [[editorialId, 0], [articleId, 1]]);
+    article = reorderedFeatured.data[1];
+
     const [paragraph, image, video] = article.content[0].document;
     const reordered = [{ ...article.content[0], document: [paragraph, video, { ...image, width: 80, align: 'center' }] }];
     result = await request(`/admin/blog/articles/${articleId}`, 'PUT', { ...article, content: reordered, title: 'Alteração ainda privada', spotlight: { ...article.spotlight, poster: '/blog/replacement-poster.webp' } }); assert.equal(result.status, 200);

@@ -24,6 +24,10 @@ Novas publicações guardam nome e `authorPhotoUrl` no snapshot, com foto vazia 
 
 Qualquer usuário ativo autenticado pode consultar artigos/categorias/autores, criar e editar artigos e usar imagens do editor. Publicar/despublicar/arquivar, excluir, duplicar e gerenciar categorias continuam exigindo ADMIN/MANAGER. Testes: `node --test test/blogAuthors.test.js test/blogManagement.test.js`; a integração PostgreSQL exige `BLOG_TEST_DATABASE=1` em banco de testes.
 
+`POST /admin/blog/articles/featured-selection` aceita no mesmo lote os identificadores editoriais do catálogo e os UUIDs de artigos criados pelo painel. O backend grava toda a seleção em uma transação e atualiza o indicador de destaque nos snapshots de artigos públicos. Se alguma revisão estiver desatualizada, a transação é revertida e o endpoint responde com 409.
+
+Cada destaque pode receber `position` (a partir de zero) no mesmo lote. A migração `20261130140000_blog_featured_position` grava essa posição no artigo e a API pública a expõe como `featuredPosition`. Artigos que ainda não têm posição aparecem depois dos ordenados, pela data de publicação.
+
 ## Imagens do TMDB
 
 O servidor carrega `afiliados-backend/.env` por caminho absoluto, independentemente da pasta de onde foi iniciado. Após configurar ou alterar o token, reinicie o backend: o processo em execução mantém as variáveis já carregadas. O modal exibe falhas de consulta sem apresentar simultaneamente mensagens de catálogo vazio.

@@ -29,7 +29,8 @@ exports.list = wrap(async (req, res) => {
   const pageSize = [12, 24, 48].includes(Number(req.query.pageSize)) ? Number(req.query.pageSize) : 12;
   const q = String(req.query.q || '').trim().slice(0, 160);
   const status = ['draft', 'published', 'archived', 'demo'].includes(req.query.status) ? req.query.status : undefined;
-  const where = { ...(status ? { status } : {}), ...(req.query.category ? { category: String(req.query.category) } : {}), ...(q ? { OR: ['title', 'summary', 'searchText'].map(field => ({ [field]: { contains: q, mode: 'insensitive' } })) } : {}) };
+  const featured = req.query.featured === 'true' ? true : req.query.featured === 'false' ? false : undefined;
+  const where = { ...(status ? { status } : {}), ...(featured === undefined ? {} : { featured }), ...(req.query.category ? { category: String(req.query.category) } : {}), ...(q ? { OR: ['title', 'summary', 'searchText'].map(field => ({ [field]: { contains: q, mode: 'insensitive' } })) } : {}) };
   const sort = ['createdAt', 'updatedAt', 'publishedAt'].includes(req.query.sort) ? req.query.sort : 'updatedAt';
   const [items, total, all, published, drafts, categories] = await prisma.$transaction([
     prisma.blogArticle.findMany({ where, include, orderBy: [{ [sort]: 'desc' }, { id: 'asc' }], skip: (page - 1) * pageSize, take: pageSize }),
@@ -106,6 +107,60 @@ exports.update = wrap(async (req, res) => {
     const snapshot = article.publicSnapshot ? publicVersion(article) : formatArticle(article);
     return replace(tx, article, { ...data, ...author, updatedAt: new Date(), ...(['published', 'demo'].includes(article.status) ? { publicSnapshot: snapshot, publishedRevision: article.publishedRevision ?? article.revision } : {}) });
   }));
+});
+/** Apply homepage placement changes atomically and refresh published snapshots. */
+exports.saveFeaturedSelection = wrap(async (req, res) => {
+  const changes = req.body?.changes;
+  if (!Array.isArray(changes) || changes.length > 500) fail('Seleção de destaques inválida.');
+  const seen = new Set();
+  for (const change of changes) {
+    // Seeded articles use editorial IDs; articles created in the panel use UUIDs.
+    const id = change?.id;
+    if (typeof id !== 'string' || !id.trim() || seen.has(id)) fail('Seleção de destaques inválida.');
+    if (!Number.isInteger(change.revision) || change.revision < 1 || typeof change.featured !== 'boolean') fail('Seleção de destaques inválida.');
+    if (change.position !== undefined && (!change.featured || !Number.isInteger(change.position) || change.position < 0 || change.position >= 500)) fail('Posição de destaque inválida.');
+    seen.add(id);
+  }
+  const saved = await prisma.$transaction(async tx => {
+    const articles = [];
+    for (const change of changes) {
+      const article = await current(tx, change.id, change.revision);
+      const featuredPosition = change.featured ? change.position ?? article.featuredPosition : null;
+      if (article.featured === change.featured && article.featuredPosition === featuredPosition) {
+        articles.push(article);
+        continue;
+      }
+      const revision = article.revision + 1;
+      const publicArticle = ['published', 'demo'].includes(article.status);
+      const publicSnapshot = article.publicSnapshot ? publicVersion(article) : formatArticle(article);
+      articles.push(await replace(tx, article, {
+        featured: change.featured,
+        featuredPosition,
+        updatedAt: new Date(),
+        ...(publicArticle ? { publicSnapshot: { ...publicSnapshot, featured: change.featured, featuredPosition }, publishedRevision: revision } : {}),
+      }));
+    }
+    return articles;
+  });
+  res.json(saved);
+});
+/** Compare-and-swap toggles homepage placement and refreshes the live public snapshot. */
+exports.setFeatured = wrap(async (req, res) => {
+  if (typeof req.body?.featured !== 'boolean') fail('Informe se o artigo deve aparecer em destaque.');
+  const saved = await prisma.$transaction(async tx => {
+    const article = await current(tx, req.params.id, req.body.revision);
+    const revision = article.revision + 1;
+    const publicArticle = ['published', 'demo'].includes(article.status);
+    const publicSnapshot = article.publicSnapshot ? publicVersion(article) : formatArticle(article);
+    const featuredPosition = req.body.featured ? article.featuredPosition : null;
+    return replace(tx, article, {
+      featured: req.body.featured,
+      featuredPosition,
+      updatedAt: new Date(),
+      ...(publicArticle ? { publicSnapshot: { ...publicSnapshot, featured: req.body.featured, featuredPosition }, publishedRevision: revision } : {}),
+    });
+  });
+  res.json(saved);
 });
 exports.transition = wrap(async (req, res) => {
   const action = req.body.action;

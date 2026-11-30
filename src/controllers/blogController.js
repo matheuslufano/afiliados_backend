@@ -28,6 +28,7 @@ function formatArticle(article) {
     updatedAt: dateOnly(article.updatedAt),
     status: article.status,
     featured: article.featured,
+    featuredPosition: article.featuredPosition,
     content: article.content,
     seo: article.seo,
     sources: article.sources.map(({ title, url, publisher, role }) => ({

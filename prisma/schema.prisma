@@ -609,6 +609,7 @@ model BlogArticle {
   updatedAt   DateTime
   status      String   @default("draft")
   featured    Boolean  @default(false)
+  featuredPosition Int?
   content     Json
   seo         Json
   spotlight   Json?
