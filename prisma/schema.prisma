@@ -9,13 +9,13 @@ datasource db {
 
 // Partial unique indexes and CHECK constraints are maintained in the SQL migration.
 model LocomotivaConfig {
-  id   Int @id @default(1)
+  id   Int  @id @default(1)
   data Json
 }
 
 model LocomotivaRegistration {
-  id          String @id
-  requestKey  String @unique
+  id          String           @id
+  requestKey  String           @unique
   requestHash String
   date        String
   status      String
@@ -23,7 +23,7 @@ model LocomotivaRegistration {
   instagram   String
   email       String
   data        Json
-  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  createdAt   DateTime         @default(now()) @db.Timestamptz(6)
   emails      LocomotivaMail[]
 }
 
@@ -34,20 +34,20 @@ model LocomotivaInvite {
 }
 
 model LocomotivaMail {
-  id             String @id
+  id             String                 @id
   registrationId String
   registration   LocomotivaRegistration @relation(fields: [registrationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   kind           String
   payload        Json
-  state          String @default("PENDING")
-  attempts       Int @default(0)
+  state          String                 @default("PENDING")
+  attempts       Int                    @default(0)
   lastError      String?
-  sentAt         DateTime? @db.Timestamptz(6)
-  createdAt      DateTime @default(now()) @db.Timestamptz(6)
+  sentAt         DateTime?              @db.Timestamptz(6)
+  createdAt      DateTime               @default(now()) @db.Timestamptz(6)
 }
 
 model LocomotivaAudit {
-  id             String @id
+  id             String   @id
   registrationId String?
   actor          String
   action         String
@@ -56,8 +56,8 @@ model LocomotivaAudit {
 }
 
 model LocomotivaRate {
-  key       String @id
-  count     Int @default(1)
+  key       String   @id
+  count     Int      @default(1)
   expiresAt DateTime @db.Timestamptz(6)
 }
 
@@ -70,23 +70,24 @@ model User {
   photoUrl  String?
   role      String   @default("USER")
   active    Boolean  @default(true)
+  sidebarCollapsed Boolean @default(false)
   createdAt DateTime @default(now())
 
   teamId Int?
   team   CrmTeam? @relation(fields: [teamId], references: [id], onDelete: SetNull)
 
-  links                Link[]
-  createdWhatsAppLinks WhatsAppLink[]   @relation("WhatsAppLinkCreatedBy")
+  links                    Link[]
+  createdWhatsAppLinks     WhatsAppLink[]            @relation("WhatsAppLinkCreatedBy")
   whatsappMessageTemplates WhatsAppMessageTemplate[]
-  createdCrmDeals      CrmDeal[]        @relation("CrmDealCreatedBy")
-  responsibleCrmDeals  CrmDeal[]        @relation("CrmDealResponsible")
-  updatedCrmDeals      CrmDeal[]        @relation("CrmDealUpdatedBy")
-  savedCrmFilters      SavedCrmFilter[]
-  ownedContacts        Contact[]        @relation("ContactOwner")
-  contactInteractions  ContactInteraction[]
-  assignedAppointments ContactAppointment[] @relation("AppointmentAssignee")
-  affiliate            Affiliate?
-  blogArticles         BlogArticle[]
+  createdCrmDeals          CrmDeal[]                 @relation("CrmDealCreatedBy")
+  responsibleCrmDeals      CrmDeal[]                 @relation("CrmDealResponsible")
+  updatedCrmDeals          CrmDeal[]                 @relation("CrmDealUpdatedBy")
+  savedCrmFilters          SavedCrmFilter[]
+  ownedContacts            Contact[]                 @relation("ContactOwner")
+  contactInteractions      ContactInteraction[]
+  assignedAppointments     ContactAppointment[]      @relation("AppointmentAssignee")
+  affiliate                Affiliate?
+  blogArticles             BlogArticle[]
 
   @@index([teamId, active])
 }
@@ -102,16 +103,24 @@ model CrmTeam {
 }
 
 model Affiliate {
-  id        Int      @id @default(autoincrement())
-  name      String
-  email     String?  @unique
-  phone     String?
-  city      String?
-  photoUrl  String?
-  active    Boolean  @default(true)
-  createdAt DateTime @default(now())
+  id             Int      @id @default(autoincrement())
+  name           String
+  email          String?  @unique
+  phone          String?
+  city           String?
+  photoUrl       String?
+  coverUrl       String?
+  coverCredit    String?
+  coverSourceUrl String?
+  contractNotes  String?
+  contractValue  Decimal? @db.Decimal(12, 2)
+  rating         Float?
+  ratingMode     String   @default("MANUAL")
+  socialNetworks Json?
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now())
 
-  userId Int? @unique
+  userId Int?  @unique
   user   User? @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   links                Link[]
@@ -229,8 +238,8 @@ model Click {
   isSuspectedBot  Boolean  @default(false)
   clickedAt       DateTime @default(now())
 
-  linkId Int
-  link   Link @relation(fields: [linkId], references: [id])
+  linkId      Int
+  link        Link         @relation(fields: [linkId], references: [id])
   conversions Conversion[]
 
   @@index([clickedAt])
@@ -245,9 +254,9 @@ model Click {
 }
 
 model Conversion {
-  id              Int      @id @default(autoincrement())
-  attendanceId    String?  @unique
-  type            String   @default("whatsapp")
+  id              Int       @id @default(autoincrement())
+  attendanceId    String?   @unique
+  type            String    @default("whatsapp")
   product         String?
   destination     String?
   visitorName     String?
@@ -274,7 +283,7 @@ model Conversion {
   timezone        String?
   screenWidth     Int?
   screenHeight    Int?
-  convertedAt     DateTime @default(now())
+  convertedAt     DateTime  @default(now())
   crmDeletedAt    DateTime?
 
   linkId Int
@@ -283,7 +292,7 @@ model Conversion {
   clickId Int?
   click   Click? @relation(fields: [clickId], references: [id], onDelete: SetNull)
 
-  crmDeal CrmDeal?
+  crmDeal   CrmDeal?
   contactId Int?
   contact   Contact? @relation(fields: [contactId], references: [id], onDelete: SetNull)
 
@@ -292,28 +301,28 @@ model Conversion {
 }
 
 model Contact {
-  id                Int      @id @default(autoincrement())
-  name              String?
-  phone             String?
-  email             String?
-  document          String?
-  city              String?
-  neighborhood      String?
-  address           String?
-  status            String   @default("ACTIVE")
-  preferredChannel  String   @default("WHATSAPP")
-  notes             String?
-  avatarUrl         String?
-  ownerUserId       Int?
-  owner             User?    @relation("ContactOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
-  deletedAt         DateTime?
+  id               Int       @id @default(autoincrement())
+  name             String?
+  phone            String?
+  email            String?
+  document         String?
+  city             String?
+  neighborhood     String?
+  address          String?
+  status           String    @default("ACTIVE")
+  preferredChannel String    @default("WHATSAPP")
+  notes            String?
+  avatarUrl        String?
+  ownerUserId      Int?
+  owner            User?     @relation("ContactOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  deletedAt        DateTime?
 
-  conversions       Conversion[]
-  crmDeals          CrmDeal[]
-  interactions      ContactInteraction[]
-  appointments      ContactAppointment[]
+  conversions  Conversion[]
+  crmDeals     CrmDeal[]
+  interactions ContactInteraction[]
+  appointments ContactAppointment[]
 
   @@index([phone])
   @@index([document])
@@ -336,21 +345,21 @@ model ContactInteraction {
 }
 
 model ContactAppointment {
-  id              Int      @id @default(autoincrement())
+  id              Int       @id @default(autoincrement())
   contactId       Int
-  contact         Contact  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  contact         Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
   assignedUserId  Int?
-  assignedUser    User?    @relation("AppointmentAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
+  assignedUser    User?     @relation("AppointmentAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
   title           String
   description     String?
   scheduledAt     DateTime
-  durationMinutes Int      @default(30)
-  status          String   @default("PENDING")
+  durationMinutes Int       @default(30)
+  status          String    @default("PENDING")
   reminderMinutes Int?
-  color           String?  @db.VarChar(20)
+  color           String?   @db.VarChar(20)
   completedAt     DateTime?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   @@index([contactId, scheduledAt])
   @@index([assignedUserId, scheduledAt, status])
@@ -595,35 +604,35 @@ model InstitutionalSiteContent {
 }
 
 model BlogArticle {
-  id          String   @id
-  slug        String   @unique
-  title       String
-  summary     String
-  topic       String?
-  category    String
-  cover       String
-  coverAlt    String
-  coverCredit String?
-  author      String
-  publishedAt DateTime
-  updatedAt   DateTime
-  status      String   @default("draft")
-  featured    Boolean  @default(false)
-  featuredPosition Int?
-  content     Json
-  seo         Json
-  spotlight   Json?
-  createdAt   DateTime @default(now())
-  syncedAt    DateTime?
-  revision    Int      @default(1)
+  id                String       @id
+  slug              String       @unique
+  title             String
+  summary           String
+  topic             String?
+  category          String
+  cover             String
+  coverAlt          String
+  coverCredit       String?
+  author            String
+  publishedAt       DateTime
+  updatedAt         DateTime
+  status            String       @default("draft")
+  featured          Boolean      @default(false)
+  featuredPosition  Int?
+  content           Json
+  seo               Json
+  spotlight         Json?
+  createdAt         DateTime     @default(now())
+  syncedAt          DateTime?
+  revision          Int          @default(1)
   publishedRevision Int?
-  publicSnapshot Json?
-  searchText String @default("")
-  authorId Int?
-  authorUser User? @relation(fields: [authorId], references: [id], onDelete: SetNull)
-  syncError String?
-  syncAttemptedAt DateTime?
-  categoryRecord BlogCategory @relation(fields: [category], references: [slug], onUpdate: Cascade, onDelete: Restrict)
+  publicSnapshot    Json?
+  searchText        String       @default("")
+  authorId          Int?
+  authorUser        User?        @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  syncError         String?
+  syncAttemptedAt   DateTime?
+  categoryRecord    BlogCategory @relation(fields: [category], references: [slug], onUpdate: Cascade, onDelete: Restrict)
 
   sources BlogArticleSource[]
 
@@ -633,28 +642,28 @@ model BlogArticle {
 
 /// Downloaded editorial images remain available independently of the external CDN.
 model BlogMediaAsset {
-  id String @id @default(uuid())
-  name String
-  mime String
-  bytes Bytes
-  source String
+  id        String   @id @default(uuid())
+  name      String
+  mime      String
+  bytes     Bytes
+  source    String
   createdAt DateTime @default(now())
 }
 
 /// Consent-based, pseudonymous editorial events. No IP, user agent or personal profile is persisted.
 /// Article metadata is a public snapshot; history survives editorial deletion.
 model BlogAnalyticsEvent {
-  id String @id
-  kind String
-  articleId String
-  articleTitle String
-  articleSlug String
-  articleCover String
-  category String
-  visitorHash String
-  sessionHash String
+  id            String   @id
+  kind          String
+  articleId     String
+  articleTitle  String
+  articleSlug   String
+  articleCover  String
+  category      String
+  visitorHash   String
+  sessionHash   String
   fromArticleId String?
-  createdAt DateTime @default(now())
+  createdAt     DateTime @default(now())
 
   @@index([createdAt, kind])
   @@index([articleId, createdAt])
@@ -664,13 +673,13 @@ model BlogAnalyticsEvent {
 }
 
 model BlogCategory {
-  id Int @id @default(autoincrement())
-  name String @unique
-  slug String @unique
-  description String @default("")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  articles BlogArticle[]
+  id          Int           @id @default(autoincrement())
+  name        String        @unique
+  slug        String        @unique
+  description String        @default("")
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  articles    BlogArticle[]
 }
 
 /// Sources remain relational so credits and reference roles can be managed independently.

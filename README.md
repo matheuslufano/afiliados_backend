@@ -59,6 +59,12 @@ prisma
 
 # API do Blog Netbox
 
+## Perfil comercial de afiliados
+
+Os campos opcionais `coverUrl`, `coverCredit`, `coverSourceUrl`, `contractNotes`, `contractValue`, `rating` e `socialNetworks` são persistidos em `Affiliate` pela migração `20261202120000_affiliate_profile_details`. Após atualizar o backend, execute `npm run db:migrate:deploy` e `npm run db:generate`.
+
+As rotas de leitura e alteração de afiliados exigem autenticação. `contractNotes`, `contractValue` e `rating` são retornados e podem ser alterados apenas por perfis ADMIN/MANAGER; telefone, nota, valor, URLs e imagens recebem validação no servidor. A galeria de capas reaproveita a busca de imagens do Blog no Wikimedia Commons e oferece apenas arquivos de domínio público ou CC0. O autor e a fonte acompanham a capa. Se a busca falhar, a capa local public/affiliate-cover-cerrado.png e o envio manual continuam disponíveis.
+
 O backend também armazena o catálogo editorial usado em `/site/blog`.
 
 - `GET /blog/articles`: lista artigos demonstrativos e publicados, com busca opcional em `?q=` e filtro `?category=`.

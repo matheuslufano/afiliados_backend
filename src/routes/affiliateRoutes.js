@@ -7,6 +7,9 @@ const affiliateController =
   require(
     '../controllers/affiliateController'
   );
+const affiliateCoverController = require('../controllers/affiliateCoverController');
+
+router.get('/affiliate/covers', requireAuth, affiliateCoverController.search);
 
 router.post(
   '/affiliate',
@@ -16,6 +19,7 @@ router.post(
 
 router.get(
   '/affiliate',
+  requireAuth,
   affiliateController.list
 );
 

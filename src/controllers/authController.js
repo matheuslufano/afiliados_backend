@@ -31,6 +31,24 @@ class AuthController {
     return res.json(req.user);
   }
 
+  async updateSidebarPreference(req, res) {
+    if (typeof req.body?.sidebarCollapsed !== 'boolean') {
+      return res.status(400).json({ error: 'Preferencia de sidebar invalida' });
+    }
+
+    try {
+      const preference = await prisma.user.update({
+        where: { id: req.user.id },
+        data: { sidebarCollapsed: req.body.sidebarCollapsed },
+        select: { sidebarCollapsed: true }
+      });
+      return res.json(preference);
+    } catch (error) {
+      console.error(error);
+      return res.status(500).json({ error: 'Erro ao salvar preferencia da sidebar' });
+    }
+  }
+
   async login(req, res) {
     try {
       const email = String(req.body.email || '')
@@ -66,6 +84,7 @@ class AuthController {
           city: user.city,
           photoUrl: storedProfilePhotoUrl(user.photoUrl, 'user', user.id || user.email),
           role: user.role,
+          sidebarCollapsed: user.sidebarCollapsed,
           teamId: user.teamId
         }
       });

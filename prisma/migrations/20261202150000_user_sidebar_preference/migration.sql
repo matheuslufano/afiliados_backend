@@ -1,0 +1,1 @@
+ALTER TABLE "User" ADD COLUMN "sidebarCollapsed" BOOLEAN NOT NULL DEFAULT false;

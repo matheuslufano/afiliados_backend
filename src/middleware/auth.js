@@ -52,6 +52,7 @@ async function requireAuth(req, res, next) {
         photoUrl: true,
         role: true,
         active: true,
+        sidebarCollapsed: true,
         teamId: true
       }
     });

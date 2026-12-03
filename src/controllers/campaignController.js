@@ -169,6 +169,7 @@ function formatCampaign(req, campaign) {
     const publicUrls = buildPublicLinkUrls(req, link.shortCode, link.whatsappLinks?.[0]?.name || '');
     return {
     id: link.id,
+    createdAt: link.createdAt,
     name: link.name,
     displayName: link.whatsappLinks?.[0]?.name || link.name,
     originalUrl: link.originalUrl,

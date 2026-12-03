@@ -5,6 +5,105 @@ const {
   withProfilePhoto
 } = require('../utils/profilePhotos');
 
+const SOCIAL_PLATFORMS = new Set(['Instagram', 'Facebook', 'TikTok', 'YouTube', 'Outro']);
+const IMAGE_DATA_URL = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/;
+const badAffiliateInput = (message) => Object.assign(new Error(message), { statusCode: 400 });
+
+function normalizeAffiliateImage(value, field) {
+  const image = String(value || '').trim();
+  if (!image) return null;
+  if (image.startsWith('/') && !image.startsWith('//') && !image.split('/').includes('..')) return image;
+  const dataMatch = image.match(IMAGE_DATA_URL);
+  if (dataMatch) {
+    const bytes = Buffer.from(dataMatch[2], 'base64');
+    if (bytes.length > 1800000) throw badAffiliateInput(`${field} excede o limite de 1,8 MB.`);
+    const format = dataMatch[1];
+    const validSignature = format === 'jpeg'
+      ? bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+      : format === 'png'
+        ? bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+        : bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
+    if (!validSignature) throw badAffiliateInput(`${field} não corresponde ao formato de imagem declarado.`);
+    return image;
+  }
+  let url;
+  try { url = new URL(image); } catch { throw badAffiliateInput(`${field} deve ser uma imagem enviada ou uma URL HTTP/HTTPS.`); }
+  if (!['http:', 'https:'].includes(url.protocol)) throw badAffiliateInput(`${field} deve usar HTTP ou HTTPS.`);
+  return image;
+}
+
+function normalizeSocialNetworks(value) {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.length > 20) throw badAffiliateInput('Informe até 20 redes sociais.');
+  return value.map((item) => {
+    const platform = String(item?.platform || '').trim();
+    const isKnownPlatform = SOCIAL_PLATFORMS.has(platform);
+    const isCustomPlatform = /^[\p{L}\p{N} ._-]{1,40}$/u.test(platform) && platform !== 'Outro';
+    if (!item || (!isKnownPlatform && !isCustomPlatform)) throw badAffiliateInput('Informe uma plataforma válida para a rede social.');
+    if (platform === 'Outro') throw badAffiliateInput('Informe o nome da plataforma personalizada.');
+    const username = String(item.username || '').trim().slice(0, 100);
+    const profileUrl = String(item.profileUrl || '').trim();
+    if (profileUrl) {
+      let url;
+      try { url = new URL(profileUrl); } catch { throw badAffiliateInput('O link do perfil deve ser uma URL HTTP ou HTTPS válida.'); }
+      if (!['http:', 'https:'].includes(url.protocol)) throw badAffiliateInput('O link do perfil deve usar HTTP ou HTTPS.');
+    }
+    return { platform, username, profileUrl };
+  });
+}
+
+function normalizeAffiliateCommercialFields(body, data) {
+  if (body.coverUrl !== undefined) data.coverUrl = normalizeAffiliateImage(body.coverUrl, 'A capa');
+  if (body.coverCredit !== undefined) data.coverCredit = String(body.coverCredit || '').trim().slice(0, 300) || null;
+  if (body.coverSourceUrl !== undefined) {
+    const source = String(body.coverSourceUrl || '').trim();
+    if (source) {
+      let url;
+      try { url = new URL(source); } catch { throw badAffiliateInput('A origem da capa precisa usar HTTP ou HTTPS.'); }
+      if (!['http:', 'https:'].includes(url.protocol)) throw badAffiliateInput('A origem da capa precisa usar HTTP ou HTTPS.');
+    }
+    data.coverSourceUrl = source || null;
+  }
+  if (body.contractNotes !== undefined) data.contractNotes = String(body.contractNotes || '').trim().slice(0, 5000) || null;
+  if (body.contractValue !== undefined) {
+    if (body.contractValue === null || body.contractValue === '') data.contractValue = null;
+    else {
+      const amount = Number(body.contractValue);
+      if (!Number.isFinite(amount) || amount < 0 || amount > 9999999999.99) throw badAffiliateInput('O valor do contrato deve ser um valor positivo válido.');
+      data.contractValue = amount.toFixed(2);
+    }
+  }
+  if (body.rating !== undefined) {
+    if (body.rating === null || body.rating === '') data.rating = null;
+    else {
+      const rating = Number(body.rating);
+      if (!Number.isFinite(rating) || rating < 0 || rating > 5) throw badAffiliateInput('A nota do afiliado deve estar entre 0 e 5.');
+      data.rating = rating;
+    }
+  }
+  if (body.ratingMode !== undefined) {
+    if (!['AUTO', 'MANUAL'].includes(body.ratingMode)) throw badAffiliateInput('O modo da nota deve ser automático ou manual.');
+    data.ratingMode = body.ratingMode;
+  }
+  if (body.socialNetworks !== undefined) data.socialNetworks = normalizeSocialNetworks(body.socialNetworks);
+}
+
+function serializeAffiliate(affiliate, includeInternal = false) {
+  const result = { ...affiliate, contractValue: affiliate.contractValue === null ? null : Number(affiliate.contractValue) };
+  if (!includeInternal) {
+    delete result.contractNotes;
+    delete result.contractValue;
+    delete result.rating;
+    delete result.ratingMode;
+  }
+  return result;
+}
+
+function commercialFieldsRequested(body) {
+  return ['contractNotes', 'contractValue', 'rating', 'ratingMode', 'socialNetworks']
+    .some((field) => body[field] !== undefined);
+}
+
 function getErrorDetails(error) {
   const parts = [];
 
@@ -25,6 +124,9 @@ class AffiliateController {
 
   async create(req, res) {
     try {
+      if (commercialFieldsRequested(req.body) && !['ADMIN', 'MANAGER'].includes(req.user?.role)) {
+        return res.status(403).json({ error: 'PermissÃ£o de gestor obrigatÃ³ria para dados comerciais.' });
+      }
       const {
         name,
         email,
@@ -36,8 +138,14 @@ class AffiliateController {
       const trimmedName = String(name || '').trim();
       const trimmedEmail = String(email || '').trim();
       const trimmedPhone = String(phone || '').trim();
+      const phoneDigits = trimmedPhone.replace(/\D/g, '');
+      if (trimmedPhone && (phoneDigits.length < 10 || phoneDigits.length > 15)) throw badAffiliateInput('Informe um telefone com DDD e cÃ³digo do paÃ­s.');
       const trimmedCity = String(city || '').trim();
       const trimmedPhotoUrl = String(photoUrl || '').trim();
+
+      const extraData = {};
+      normalizeAffiliateCommercialFields(req.body, extraData);
+      if (photoUrl !== undefined) extraData.photoUrl = normalizeAffiliateImage(photoUrl, 'A foto');
 
       if (!trimmedName || !trimmedEmail) {
         return res.status(400).json({
@@ -53,14 +161,16 @@ class AffiliateController {
             email: trimmedEmail,
             phone: trimmedPhone || null,
             city: trimmedCity || null,
-            photoUrl: generatedPhotoUrl
+            photoUrl: extraData.photoUrl || generatedPhotoUrl,
+            ...extraData
           }
         });
 
       return res.status(201).json(
-        withProfilePhoto(affiliate, 'affiliate')
+        serializeAffiliate(withProfilePhoto(affiliate, 'affiliate'), ['ADMIN', 'MANAGER'].includes(req.user?.role))
       );
     } catch (error) {
+      if (error?.statusCode === 400) return res.status(400).json({ error: error.message });
       if (error?.code === 'P2002') {
         return res.status(409).json({
           error: 'E-mail ja cadastrado'
@@ -85,14 +195,22 @@ class AffiliateController {
           }
         });
 
-      return res.json(await Promise.all(affiliates.map(async (affiliate) => ({
-        ...affiliate,
-        photoUrl: storedProfilePhotoUrl(
-          affiliate.photoUrl,
-          'affiliate',
-          affiliate.id || affiliate.email || affiliate.name
+      const includeInternal = ['ADMIN', 'MANAGER'].includes(req.user?.role);
+      const serializedAffiliates = affiliates.map((affiliate) =>
+        serializeAffiliate(
+          {
+            ...affiliate,
+            photoUrl: storedProfilePhotoUrl(
+              affiliate.photoUrl,
+              'affiliate',
+              affiliate.id || affiliate.email || affiliate.name
+            )
+          },
+          includeInternal
         )
-      }))));
+      );
+
+      return res.json(serializedAffiliates);
 
     } catch (error) {
       console.error(error);
@@ -106,6 +224,9 @@ class AffiliateController {
 
   async update(req, res) {
     try {
+      if (commercialFieldsRequested(req.body) && !['ADMIN', 'MANAGER'].includes(req.user?.role)) {
+        return res.status(403).json({ error: 'PermissÃ£o de gestor obrigatÃ³ria para dados comerciais.' });
+      }
       const { id } = req.params;
 
       const {
@@ -128,7 +249,10 @@ class AffiliateController {
       }
 
       if (phone !== undefined) {
-        data.phone = String(phone).trim() || null;
+        const normalizedPhone = String(phone).trim();
+        const phoneDigits = normalizedPhone.replace(/\D/g, '');
+        if (normalizedPhone && (phoneDigits.length < 10 || phoneDigits.length > 15)) throw badAffiliateInput('Informe um telefone com DDD e código do país.');
+        data.phone = normalizedPhone || null;
       }
 
       if (city !== undefined) {
@@ -136,8 +260,10 @@ class AffiliateController {
       }
 
       if (photoUrl !== undefined) {
-        data.photoUrl = String(photoUrl).trim() || await resolveProfilePhotoUrl('affiliate', id);
+        data.photoUrl = photoUrl ? normalizeAffiliateImage(photoUrl, 'A foto') : await resolveProfilePhotoUrl('affiliate', id);
       }
+
+      normalizeAffiliateCommercialFields(req.body, data);
 
       if (active !== undefined) {
         data.active = active;
@@ -165,9 +291,12 @@ class AffiliateController {
         return updatedAffiliate;
       });
 
-      return res.json(withProfilePhoto(affiliate, 'affiliate'));
+      return res.json(serializeAffiliate(withProfilePhoto(affiliate, 'affiliate'), ['ADMIN', 'MANAGER'].includes(req.user?.role)));
 
     } catch (error) {
+      if (error?.statusCode === 400) {
+        return res.status(400).json({ error: error.message });
+      }
       if (error?.code === 'P2002') {
         return res.status(409).json({
           error: 'E-mail ja cadastrado'
