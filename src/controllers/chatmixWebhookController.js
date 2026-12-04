@@ -10,6 +10,7 @@ const {
 } = require('../utils/realtimeEvents');
 
 const CODE_PATTERN = '[a-f0-9]{8}';
+const CHATMIX_EVENT_CORRELATION_WINDOW_MS = 15 * 60 * 1000;
 
 function normalizeKey(key) {
   return String(key || '')
@@ -280,6 +281,100 @@ function requestPayload(req) {
   };
 }
 
+function requestWebhookUrl(req) {
+  const forwardedHost = String(req.get('x-forwarded-host') || '')
+    .split(',')[0]
+    .trim();
+  const host = forwardedHost || req.get('host');
+
+  if (!host) {
+    return null;
+  }
+
+  const protocol = req.protocol === 'https' ? 'https:' : 'http:';
+  const requestPath = String(req.originalUrl || req.url || '/webhooks/chatmix')
+    .split('?')[0];
+
+  try {
+    const url = new URL(requestPath, `${protocol}//${host}`);
+    return `${url.protocol}//${url.host}${url.pathname}`;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeWebhookValue(value, key = '') {
+  if (/(^|[-_])(token|secret|authorization|password|api[-_]?key)$/i.test(key)) {
+    return '[hidden]';
+  }
+
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeWebhookValue(item));
+  }
+
+  if (value && typeof value === 'object') {
+    return Object.entries(value).reduce((sanitized, [entryKey, entryValue]) => {
+      sanitized[entryKey] = sanitizeWebhookValue(entryValue, entryKey);
+      return sanitized;
+    }, {});
+  }
+
+  return value;
+}
+
+function parsedChatmixMessage(payload) {
+  const message = payload?.body?.Data?.Message;
+
+  if (typeof message?.message === 'string') {
+    try {
+      return JSON.parse(message.message);
+    } catch {
+      return null;
+    }
+  }
+
+  return message?.message && typeof message.message === 'object'
+    ? message.message
+    : null;
+}
+
+function chatmixMessageMetadata(payload) {
+  const parsedMessage = parsedChatmixMessage(payload);
+
+  return {
+    eventType: optionalText(payload?.body?.Tipo) || 'unknown',
+    messageType:
+      optionalText(parsedMessage?.Info?.MediaType) ||
+      optionalText(parsedMessage?.Info?.Type) ||
+      null,
+    selectedRowId:
+      optionalText(parsedMessage?.SingleSelectReply?.SelectedRowId) || null
+  };
+}
+
+function chatmixChannelVisitorData(payload) {
+  const metadata = payload?.body?.Data?.Metadata || {};
+  const contactInfo = metadata.ContactInfo || {};
+  const contactIdentity = contactInfo.info || {};
+  const message = parsedChatmixMessage(payload);
+  const chatAddress =
+    message?.Info?.Chat ||
+    contactInfo.sender ||
+    contactInfo.number ||
+    contactIdentity.phone;
+  const normalizedAddress = String(chatAddress || '')
+    .split('@')[0]
+    .split(':')[0];
+
+  return {
+    visitorName:
+      optionalText(metadata.Nome) ||
+      optionalText(contactIdentity.FullName) ||
+      optionalText(contactIdentity.PushName),
+    visitorPhone: normalizePhone(normalizedAddress)
+  };
+}
+
 function sanitizedQuery(query) {
   return Object.entries(query || {}).reduce((acc, [key, value]) => {
     if (/secret|token|authorization/i.test(key)) {
@@ -293,22 +388,217 @@ function sanitizedQuery(query) {
 }
 
 function chatmixWebhookEventPayload(payload, result, logId = null) {
+  const messageMetadata = chatmixMessageMetadata(payload);
+
   return {
     id: logId,
     receivedAt: new Date().toISOString(),
-    attendanceId: chatmixAttendanceId(payload),
+    attendanceId:
+      chatmixAttendanceId(payload) ||
+      optionalText(result?.linkedAttendanceId),
     channel: {
-      name: optionalText(payload?.body?.channel_data?.name),
-      type: optionalText(payload?.body?.channel_data?.type)
+      name:
+        optionalText(payload?.body?.channel_data?.name) ||
+        optionalText(payload?.body?.APIType) ||
+        optionalText(payload?.body?.Data?.Message?.APIType) ||
+        'Chatmix',
+      type:
+        optionalText(payload?.body?.channel_data?.type) ||
+        optionalText(payload?.body?.Tipo) ||
+        null
     },
-    raw: payload.body,
+    raw: sanitizeWebhookValue(payload.body),
     query: sanitizedQuery(payload.query),
-    result
+    result: {
+      ...result,
+      ...messageMetadata
+    }
   };
 }
 
+function publishUpdatedChatmixWebhookLog(log) {
+  publishRealtimeEvent('chatmix-webhook', formatWebhookLog(log));
+}
+
+async function updateChatmixWebhookCorrelation(log, result, fields = {}) {
+  const updatedLog = await prisma.webhookLog.update({
+    where: { id: log.id },
+    data: {
+      ...fields,
+      result
+    }
+  });
+
+  publishUpdatedChatmixWebhookLog(updatedLog);
+  return updatedLog;
+}
+
+async function correlateChatmixWebhookLog(log) {
+  const result = log.result && typeof log.result === 'object'
+    ? log.result
+    : {};
+  const webhookRoute = result.webhookRoute;
+  const visitorPhone = log.visitorPhone;
+
+  if (!visitorPhone || result.status === 'validation_failed') {
+    return log;
+  }
+
+  const since = new Date(
+    new Date(log.receivedAt).getTime() -
+      CHATMIX_EVENT_CORRELATION_WINDOW_MS
+  );
+  const recentLogs = await prisma.webhookLog.findMany({
+    where: {
+      provider: 'chatmix',
+      visitorPhone,
+      receivedAt: { gte: since },
+      id: { not: log.id }
+    },
+    orderBy: { receivedAt: 'desc' },
+    take: 100
+  });
+  const automationLogs = recentLogs.filter(
+    (candidate) =>
+      candidate.attendanceId &&
+      candidate.result?.webhookRoute !== 'channel' &&
+      candidate.result?.status !== 'validation_failed'
+  );
+  const attendanceById = new Map(
+    automationLogs.map((candidate) => [
+      candidate.attendanceId,
+      candidate
+    ])
+  );
+  const hasAmbiguousAutomation = automationLogs.some(
+    (candidate) => candidate.result?.correlationStatus === 'ambiguous'
+  );
+
+  if (webhookRoute === 'channel') {
+    if (attendanceById.size > 1 || hasAmbiguousAutomation) {
+      return updateChatmixWebhookCorrelation(log, {
+        ...result,
+        correlationStatus: 'ambiguous',
+        possibleAttendanceCount: Math.max(attendanceById.size, 2)
+      });
+    }
+
+    const automationLog = attendanceById.values().next().value;
+
+    if (!automationLog) {
+      return updateChatmixWebhookCorrelation(log, {
+        ...result,
+        correlationStatus: 'pending'
+      });
+    }
+
+    const automationResult = {
+      ...(automationLog.result || {}),
+      channelWebhookLogIds: [
+        ...new Set([
+          ...(Array.isArray(automationLog.result?.channelWebhookLogIds)
+            ? automationLog.result.channelWebhookLogIds
+            : []),
+          log.id
+        ])
+      ]
+    };
+    const linkedLog = await updateChatmixWebhookCorrelation(
+      automationLog,
+      automationResult
+    );
+
+    return updateChatmixWebhookCorrelation(
+      log,
+      {
+        ...result,
+        correlationStatus: 'matched',
+        linkedAttendanceId: automationLog.attendanceId,
+        linkedAutomationLogId: automationLog.id,
+        crmDealId: automationResult.crmDealId || null
+      },
+      {
+        attendanceId: automationLog.attendanceId,
+        conversionId: automationLog.conversionId,
+        linkId: automationLog.linkId
+      }
+    );
+  }
+
+  const channelLogs = recentLogs.filter(
+    (candidate) =>
+      candidate.result?.webhookRoute === 'channel' &&
+      candidate.result?.correlationStatus !== 'ambiguous' &&
+      !candidate.attendanceId
+  );
+  const relatedAttendanceIds = new Set(attendanceById.keys());
+
+  if (log.attendanceId) {
+    relatedAttendanceIds.add(log.attendanceId);
+  }
+
+  if (relatedAttendanceIds.size > 1 || hasAmbiguousAutomation) {
+    await Promise.all(
+      channelLogs.map((channelLog) =>
+        updateChatmixWebhookCorrelation(channelLog, {
+          ...(channelLog.result || {}),
+          correlationStatus: 'ambiguous',
+          possibleAttendanceCount: Math.max(relatedAttendanceIds.size, 2)
+        })
+      )
+    );
+
+    return updateChatmixWebhookCorrelation(log, {
+      ...result,
+      correlationStatus: 'ambiguous',
+      possibleAttendanceCount: Math.max(relatedAttendanceIds.size, 2)
+    });
+  }
+
+  if (channelLogs.length === 0) {
+    return updateChatmixWebhookCorrelation(log, {
+      ...result,
+      correlationStatus: 'waiting_for_channel'
+    });
+  }
+
+  const correlatedChannelLogIds = [];
+
+  for (const channelLog of channelLogs) {
+    const channelResult = {
+      ...(channelLog.result || {}),
+      correlationStatus: 'matched',
+      linkedAttendanceId: log.attendanceId,
+      linkedAutomationLogId: log.id,
+      crmDealId: result.crmDealId || null
+    };
+
+    await updateChatmixWebhookCorrelation(
+      channelLog,
+      channelResult,
+      {
+        attendanceId: log.attendanceId,
+        conversionId: log.conversionId,
+        linkId: log.linkId
+      }
+    );
+    correlatedChannelLogIds.push(channelLog.id);
+  }
+
+  return updateChatmixWebhookCorrelation(log, {
+    ...result,
+    correlationStatus: 'matched',
+    channelWebhookLogIds: correlatedChannelLogIds
+  });
+}
+
 async function persistChatmixWebhookEvent(req, payload, result) {
-  const eventPayload = chatmixWebhookEventPayload(payload, result);
+  const eventPayload = chatmixWebhookEventPayload(payload, {
+    ...result,
+    webhookRoute: result?.webhookRoute ||
+      (req.path.endsWith('/canal') ? 'channel' : 'automation'),
+    webhookUrl: requestWebhookUrl(req)
+  });
   let log = null;
 
   try {
@@ -329,7 +619,7 @@ async function persistChatmixWebhookEvent(req, payload, result) {
         userAgent: req.headers['user-agent'] || null,
         raw: eventPayload.raw,
         query: eventPayload.query,
-        result
+        result: eventPayload.result
       }
     });
   } catch (error) {
@@ -340,10 +630,18 @@ async function persistChatmixWebhookEvent(req, payload, result) {
     }
   }
 
-  publishRealtimeEvent('chatmix-webhook', {
-    ...eventPayload,
-    id: log?.id || null
-  });
+  if (log) {
+    try {
+      log = await correlateChatmixWebhookLog(log);
+    } catch (error) {
+      console.warn('Erro ao correlacionar eventos Chatmix:', error);
+    }
+  }
+
+  publishRealtimeEvent(
+    'chatmix-webhook',
+    log ? formatWebhookLog(log) : eventPayload
+  );
 
   return log;
 }
@@ -813,6 +1111,22 @@ class ChatmixWebhookController {
 
       const payload = requestPayload(req);
       const attendanceId = chatmixAttendanceId(payload);
+
+      if (!attendanceId) {
+        const result = {
+          status: 'validation_failed',
+          reason: 'CHATMIX_ATTENDANCE_ID_REQUIRED',
+          attendanceId: null
+        };
+
+        await persistChatmixWebhookEvent(req, payload, result);
+
+        return res.status(400).json({
+          ...result,
+          error: 'Esta rota recebe eventos de automação com attendance_id.'
+        });
+      }
+
       let apiAttendance;
 
       try {
@@ -1048,9 +1362,61 @@ class ChatmixWebhookController {
       });
     }
   }
+
+  async receiveChannelEvent(req, res) {
+    try {
+      if (!isAuthorized(req)) {
+        return res.status(401).json({
+          error: 'Webhook nao autorizado'
+        });
+      }
+
+      const payload = requestPayload(req);
+      const messageMetadata = chatmixMessageMetadata(payload);
+      const visitorData = chatmixChannelVisitorData(payload);
+      const result = {
+        status: 'received',
+        webhookRoute: 'channel',
+        eventType: messageMetadata.eventType,
+        messageType: messageMetadata.messageType,
+        selectedRowId: messageMetadata.selectedRowId,
+        visitorName: visitorData.visitorName,
+        visitorPhone: visitorData.visitorPhone
+      };
+      const log = await persistChatmixWebhookEvent(req, payload, result);
+
+      if (!log) {
+        return res.status(503).json({
+          status: 'storage_failed',
+          error: 'O evento do canal nao foi salvo; o Chatmix deve tentar novamente.'
+        });
+      }
+
+      return res.status(200).json({
+        status: 'received',
+        eventType: messageMetadata.eventType,
+        messageType: messageMetadata.messageType,
+        logId: log.id,
+        correlationStatus: log.result?.correlationStatus || 'pending',
+        attendanceId: log.attendanceId || null,
+        crmDealId: log.result?.crmDealId || null
+      });
+    } catch (error) {
+      console.error('Erro ao receber evento do canal Chatmix:', error);
+
+      return res.status(500).json({
+        error: 'Erro ao receber evento do canal Chatmix'
+      });
+    }
+  }
 }
 
 module.exports = new ChatmixWebhookController();
 module.exports.codeFromText = codeFromText;
 module.exports.extractShortCode = extractShortCode;
 module.exports.hasIdentifiedContactNumber = hasIdentifiedContactNumber;
+module.exports.chatmixMessageMetadata = chatmixMessageMetadata;
+module.exports.chatmixChannelVisitorData = chatmixChannelVisitorData;
+module.exports.correlateChatmixWebhookLog = correlateChatmixWebhookLog;
+module.exports.requestWebhookUrl = requestWebhookUrl;
+module.exports.sanitizeWebhookValue = sanitizeWebhookValue;

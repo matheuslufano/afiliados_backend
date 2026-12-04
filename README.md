@@ -85,3 +85,7 @@ O editor também integra Metron (capas de HQs) e IGDB (capas e horizontais de jo
 Categorias vazias do Blog podem ser excluídas por gestores via `DELETE /admin/blog/categories/:id`; vínculos com artigos bloqueiam a exclusão. Veja [gestão do Blog](docs/blog-management.md).
 
 Usuários ativos autenticados podem escolher o autor na criação e edição. O artigo público exibe nome e foto da versão publicada. Consulte o fluxo e as permissões em [Blog](docs/blog-management.md).
+
+## Webhooks Chatmix
+
+O backend separa eventos de automação de atendimento e mensagens gerais do canal. Consulte [configuração e correlação dos webhooks Chatmix](docs/chatmix-webhooks.md) para payloads, autenticação e URLs de destino.

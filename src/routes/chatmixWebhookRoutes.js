@@ -13,6 +13,11 @@ router.get(
   chatmixWebhookController.listLogs
 );
 
+router.post(
+  '/webhooks/chatmix/canal',
+  chatmixWebhookController.receiveChannelEvent
+);
+
 router.all(
   '/webhooks/chatmix',
   chatmixWebhookController.receive
