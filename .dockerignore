@@ -1,0 +1,10 @@
+.git
+.vercel
+node_modules
+uploads
+dev
+test
+*.log
+.env
+.env.*
+!.env.example

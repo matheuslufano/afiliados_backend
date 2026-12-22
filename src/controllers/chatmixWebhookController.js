@@ -1,5 +1,3 @@
-const crypto = require('node:crypto');
-
 const prisma = require('../database/prisma');
 const {
   ChatmixApiError,
@@ -18,44 +16,6 @@ function normalizeKey(key) {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]/g, '');
-}
-
-function safeCompare(a, b) {
-  const left = Buffer.from(String(a || ''));
-  const right = Buffer.from(String(b || ''));
-
-  if (left.length !== right.length) {
-    return false;
-  }
-
-  return crypto.timingSafeEqual(left, right);
-}
-
-function extractBearerToken(value) {
-  const match = String(value || '').match(/^Bearer\s+(.+)$/i);
-  return match ? match[1].trim() : '';
-}
-
-function providedSecrets(req) {
-  return [
-    req.get('x-chatmix-secret'),
-    req.get('x-chatmix-token'),
-    req.get('x-webhook-secret'),
-    req.query.secret,
-    extractBearerToken(req.get('authorization'))
-  ]
-    .map((value) => String(value || '').trim())
-    .filter(Boolean);
-}
-
-function isAuthorized(req) {
-  const expected = String(process.env.CHATMIX_WEBHOOK_SECRET || '').trim();
-
-  if (!expected) {
-    return true;
-  }
-
-  return providedSecrets(req).some((secret) => safeCompare(secret, expected));
 }
 
 function findValuesByKey(value, wantedKeys, results = [], depth = 0) {
@@ -1103,12 +1063,6 @@ class ChatmixWebhookController {
 
   async receive(req, res) {
     try {
-      if (!isAuthorized(req)) {
-        return res.status(401).json({
-          error: 'Webhook nao autorizado'
-        });
-      }
-
       const payload = requestPayload(req);
       const attendanceId = chatmixAttendanceId(payload);
 
@@ -1365,12 +1319,6 @@ class ChatmixWebhookController {
 
   async receiveChannelEvent(req, res) {
     try {
-      if (!isAuthorized(req)) {
-        return res.status(401).json({
-          error: 'Webhook nao autorizado'
-        });
-      }
-
       const payload = requestPayload(req);
       const messageMetadata = chatmixMessageMetadata(payload);
       const visitorData = chatmixChannelVisitorData(payload);

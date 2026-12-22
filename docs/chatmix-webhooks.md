@@ -12,9 +12,9 @@ Em produção, configure estas URLs no Chatmix:
 - Automação: `https://afiliadobackend.apphuka.cloud/webhooks/chatmix`
 - Canal: `https://afiliadobackend.apphuka.cloud/webhooks/chatmix/canal`
 
-## Autenticação
+## Acesso dos webhooks
 
-As duas rotas usam a autenticação compartilhada do webhook. Configure `CHATMIX_WEBHOOK_SECRET` no ambiente do backend e informe o mesmo valor no campo de segredo do Chatmix. O backend aceita o segredo no cabeçalho `x-chatmix-secret` (e também nos outros formatos reconhecidos pelo controller). Não coloque o segredo na URL nem em logs ou documentação.
+As duas rotas de recebimento são públicas e não exigem cabeçalho de autenticação. O Chatmix pode enviar os payloads diretamente para as URLs acima. A consulta do histórico em `GET /webhooks/chatmix/logs` continua protegida pelo login do sistema.
 
 ## Payloads e correlação
 

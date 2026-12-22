@@ -11,7 +11,7 @@ const {
 const chatmixWebhookController = require('../src/controllers/chatmixWebhookController');
 const prisma = require('../src/database/prisma');
 
-async function withWebhookStore(mocks, callback) {
+async function withWebhookStore(mocks, callback, webhookSecret) {
   const previousSecret = process.env.CHATMIX_WEBHOOK_SECRET;
   const previousMethods = Object.fromEntries(
     Object.keys(mocks).map((method) => [method, prisma.webhookLog[method]])
@@ -19,6 +19,9 @@ async function withWebhookStore(mocks, callback) {
 
   Object.assign(prisma.webhookLog, mocks);
   delete process.env.CHATMIX_WEBHOOK_SECRET;
+  if (webhookSecret) {
+    process.env.CHATMIX_WEBHOOK_SECRET = webhookSecret;
+  }
 
   try {
     await callback();
@@ -115,7 +118,7 @@ test('normaliza URL recebida respeitando o host e protocolo encaminhados', () =>
   );
 });
 
-test('rota de canal recebe mensagem e associa atendimento pelo telefone', async () => {
+test('rota de canal recebe mensagem sem autenticar o segredo configurado', async () => {
   const automationLog = {
     id: 41,
     receivedAt: new Date(),
@@ -203,7 +206,8 @@ test('rota de canal recebe mensagem e associa atendimento pelo telefone', async 
           return this;
         }
       });
-    }
+    },
+    'configured-production-secret'
   );
 
   assert.equal(responseStatus, 200);
@@ -222,7 +226,7 @@ test('rota de canal recebe mensagem e associa atendimento pelo telefone', async 
   );
 });
 
-test('rota de automações rejeita POST sem attendance_id', async () => {
+test('rota de automações sem segredo ainda valida attendance_id', async () => {
   let responseStatus;
   let responseBody;
   let savedResult;
@@ -259,7 +263,8 @@ test('rota de automações rejeita POST sem attendance_id', async () => {
           }
         }
       );
-    }
+    },
+    'configured-production-secret'
   );
 
   assert.equal(responseStatus, 400);
